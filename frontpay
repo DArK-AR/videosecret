@@ -1,0 +1,132 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:video_player/video_player.dart';
+
+void main() {
+  runApp(const MyApp());
+}
+
+
+
+
+
+class MyApp extends StatefulWidget {
+  const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  final TextEditingController _keyController = TextEditingController();
+  bool _isAuthorized = false;
+  late VideoPlayerController _controller;
+
+  Future<void> _checkAccessKey() async {
+    final url = Uri.parse("http://127.0.0.1:8000/api/payments/");
+    try {
+      final response = await http.get(url);
+
+      if (response.statusCode == 200) {
+        final List<dynamic> data = json.decode(response.body);
+
+        // Look for a payment with matching access_key and status success
+        final enteredKey = _keyController.text.trim();
+        final match = data.firstWhere(
+          (payment) =>
+              payment['access_key'] == enteredKey &&
+              payment['status'] == 'success' &&
+              payment['used'] == false,
+              
+          orElse: () => null,
+        );
+
+        if (match != null) {
+          setState(() {
+            _isAuthorized = true;
+            _controller = VideoPlayerController.networkUrl(
+              Uri.parse(
+                'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4',
+              ),
+            )..initialize().then((_) {
+                setState(() {});
+                _controller.play();
+              });
+          });
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Invalid or expired key")),
+          );
+        }
+      } else {
+        print("Failed to load payments. Status code: ${response.statusCode}");
+      }
+    } catch (e) {
+      print("Error fetching payments: $e");
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_isAuthorized) _controller.dispose();
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Secure Video Demo',
+      home: Scaffold(
+        appBar: AppBar(title: const Text("Secure Video Player")),
+        body: Center(
+          child: !_isAuthorized
+              ? Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text("Enter Access Key to Play Video"),
+                      TextField(
+                        controller: _keyController,
+                        decoration: const InputDecoration(
+                          hintText: "Access Key",
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      ElevatedButton(
+                        onPressed: _checkAccessKey,
+                        child: const Text("Unlock Video"),
+                      ),
+                    ],
+                  ),
+                )
+              : _controller.value.isInitialized
+                  ? AspectRatio(
+                      aspectRatio: _controller.value.aspectRatio,
+                      child: VideoPlayer(_controller),
+                    )
+                  : const CircularProgressIndicator(),
+        ),
+        floatingActionButton: _isAuthorized && _controller.value.isInitialized
+            ? FloatingActionButton(
+                onPressed: () {
+                  setState(() {
+                    _controller.value.isPlaying
+                        ? _controller.pause()
+                        : _controller.play();
+                  });
+                },
+                child: Icon(
+                  _controller.value.isPlaying
+                      ? Icons.pause
+                      : Icons.play_arrow,
+                ),
+              )
+            : null,
+      ),
+    );
+  }
+}
