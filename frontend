@@ -1,0 +1,249 @@
+video play once access key is valid
+
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/video_Access.dart';
+import 'package:http/http.dart' as http;
+
+
+
+void main() {
+  runApp(const MyApp());
+}
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Play Pay',
+      theme: ThemeData(primarySwatch: Colors.blue),
+      home: const VideoListPage(), // ✅ your first page
+    );
+  }
+}
+
+
+class VideoListPage extends StatefulWidget {
+  const VideoListPage({super.key});
+
+  @override
+  State<VideoListPage> createState() => _VideoListPageState();
+}
+
+class _VideoListPageState extends State<VideoListPage> {
+  List<dynamic> _videos = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchVideos();
+  }
+
+  Future<void> _fetchVideos() async {
+    final url = Uri.parse("http://127.0.0.1:8000/api/vidolinks/list/");
+    try {
+      final response = await http.get(url);
+      if (response.statusCode == 200) {
+        setState(() {
+          _videos = json.decode(response.body);
+          _loading = false;
+        });
+      } else {
+        print("Failed to load videos. Status code: ${response.statusCode}");
+        setState(() => _loading = false);
+      }
+    } catch (e) {
+      print("Error fetching videos: $e");
+      setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.green,
+        title: const Text("Video Links")),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView.builder(
+              itemCount: _videos.length,
+              itemBuilder: (context, index) {
+                final video = _videos[index];
+                return ListTile(
+                  title: Text(video['title'] ?? "Untitled"),
+                  subtitle: Text(video['url'] ?? ""),
+                  trailing: const Icon(Icons.play_arrow),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => SecureVideoPage(videoUrl: video['url']),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+    );
+  }
+}
+
+
+
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:video_player/video_player.dart';
+
+class SecureVideoPage extends StatefulWidget {
+  final String videoUrl;
+  const SecureVideoPage({super.key, required this.videoUrl});
+
+  @override
+  State<SecureVideoPage> createState() => _SecureVideoPageState();
+}
+
+class _SecureVideoPageState extends State<SecureVideoPage> {
+  final TextEditingController _keyController = TextEditingController();
+  bool _isAuthorized = false;
+  late VideoPlayerController _controller;
+
+  Future<void> _checkAccessKey() async {
+    final url = Uri.parse("http://127.0.0.1:8000/api/payments/");
+    try {
+      final response = await http.get(url);
+
+      if (response.statusCode == 200) {
+        final List<dynamic> data = json.decode(response.body);
+
+        final enteredKey = _keyController.text.trim();
+        final match = data.firstWhere(
+          (payment) =>
+              payment['access_key'] == enteredKey &&
+              payment['status'] == 'success' &&
+              payment['used'] == false, // ✅ only unused keys
+          orElse: () => null,
+        );
+
+        if (match != null) {
+          setState(() {
+            _isAuthorized = true;
+            _controller =
+                VideoPlayerController.networkUrl(
+                    Uri.parse(
+                      // You can replace this with video URL from your VidoLink API
+                      widget.videoUrl,
+                    ),
+                  )
+                  ..initialize().then((_) {
+                    setState(() {});
+                    _controller.play();
+                  });
+          });
+
+          // ✅ Mark the key as used in backend
+          await _markKeyUsed(match['id']);
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text("Invalid, expired, or already used key"),
+            ),
+          );
+        }
+      } else {
+        print("Failed to load payments. Status code: ${response.statusCode}");
+      }
+    } catch (e) {
+      print("Error fetching payments: $e");
+    }
+  }
+
+  Future<void> _markKeyUsed(int id) async {
+    final url = Uri.parse("http://127.0.0.1:8000/api/payments/$id/update/");
+    try {
+      final response = await http.patch(
+        url,
+        headers: {"Content-Type": "application/json"},
+        body: json.encode({"used": true}),
+      );
+
+      if (response.statusCode == 200) {
+        print("Payment marked as used: ${response.body}");
+      } else {
+        print("Failed to update payment. Status code: ${response.statusCode}");
+      }
+    } catch (e) {
+      print("Error updating payment: $e");
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_isAuthorized) _controller.dispose();
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: Colors.green,
+        title: const Text("Secure Video Player")),
+      body: Center(
+        child: !_isAuthorized
+            ? Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text("Enter Access Key to Play Video & uip_id : ard43440@okaxis!"),
+                    TextField(
+                      controller: _keyController,
+                      decoration: const InputDecoration(hintText: "Access Key"),
+                    ),
+                    const SizedBox(height: 20),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.green,
+                      ),
+                      onPressed: _checkAccessKey,
+                      child: const Text("Unlock Video"),
+                    ),
+                  ],
+                ),
+              )
+            : _controller.value.isInitialized
+            ? AspectRatio(
+                aspectRatio: _controller.value.aspectRatio,
+                child: VideoPlayer(_controller),
+              )
+            : const CircularProgressIndicator(),
+      ),
+      floatingActionButton: _isAuthorized && _controller.value.isInitialized
+          ? FloatingActionButton(
+            foregroundColor: Colors.green,
+              onPressed: () {
+                setState(() {
+                  _controller.value.isPlaying
+                      ? _controller.pause()
+                      : _controller.play();
+                });
+              },
+              child: Icon(
+                _controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
+              ),
+            )
+          : null,
+    );
+  }
+}
